@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# firstboot.sh — one-shot first-real-boot provisioning for the Nextcloud per-client VM.
+# firstboot.sh: one-shot provisioning on the first real boot of the Nextcloud VM.
 #
 # Runs ONCE via nextcloud-firstboot.service (enabled by the Ubuntu autoinstall). Idempotent;
 # disables itself at the end. Everything the customer would otherwise have to do by hand:
@@ -12,8 +12,9 @@
 #      warnings a fresh Nextcloud shows in the admin overview.
 #   6. Disable this oneshot.
 #
-# The ONLY thing the autoinstall writes into .env is NC_ADMIN_PASSWORD. Everything else is
-# generated here, on the customer's own machine, so no secret is ever in git or in a template.
+# The autoinstall writes only the admin account (NC_ADMIN_USER, NC_ADMIN_PASSWORD) and an
+# empty NC_DOMAIN into .env. The other secrets are generated here, on the customer's own
+# machine, so none of them is ever in git or in a template.
 
 set -euo pipefail
 
@@ -68,16 +69,15 @@ case "${NC_ADMIN_PASSWORD}" in
 esac
 
 # --- 2. Domain ---------------------------------------------------------------------------
-# Same convention as the OpenClaw appliance: vps-<3rd octet>-<4th octet>.cloudhosting.lv,
-# which has an A record pointing back at this VM. That record is what lets Caddy pass the
-# Let's Encrypt HTTP-01 challenge; without it there is no certificate and Nextcloud refuses
-# to behave (it hard-requires https for the office iframe and for mobile clients).
+# Default hostname: vps-<3rd octet>-<4th octet>.cloudhosting.lv, which has an A record
+# pointing at this VM. That record is what lets Caddy pass the Let's Encrypt HTTP-01
+# challenge; without it there is no certificate and Nextcloud refuses to behave (it
+# hard-requires https for the office iframe and for mobile clients).
 if [ -z "${NC_DOMAIN:-}" ]; then
   # `|| true` is load-bearing. Under `set -euo pipefail`, if the route lookup prints nothing
   # (no default route yet on a slow-DHCP boot) grep exits 1, pipefail propagates, and set -e
   # kills the script AT THIS ASSIGNMENT: the fallback below and the die() never run, systemd
-  # marks the unit failed, and the journal explains nothing. The guards exist for exactly the
-  # case that used to skip them.
+  # marks the unit failed, and the journal explains nothing.
   # After=network-online.target does not promise an IPv4 default route, so wait for one
   # rather than failing the boot over a few seconds of DHCP.
   IP=""
@@ -130,19 +130,19 @@ occ config:app:set richdocuments wopi_url --value "https://${NC_DOMAIN}/office"
 # Collabora calls back into Nextcloud for the file contents; allow it from the docker net.
 occ config:app:set richdocuments wopi_allowlist --value "172.16.0.0/12"
 # Ask Collabora for its capabilities now so the first customer to open a document does not
-# wait for the discovery round-trip (and so a broken office shows up HERE, in our log).
+# wait for the discovery round-trip (and so a broken office shows up HERE, in this journal).
 occ richdocuments:activate-config 2>/dev/null || log "WARN: could not pre-fetch Collabora config; the office may need a minute"
 
-# Warnings a fresh Nextcloud shows in the admin overview. Fixing them here means the customer
-# never sees a red panel on a machine they just bought.
+# Warnings a fresh Nextcloud shows in the admin overview. Fixing them here keeps the
+# overview clean on a new VM.
 occ config:system:set default_phone_region --value "LV"
 occ config:system:set maintenance_window_start --type=integer --value=1
 occ db:add-missing-indices || true
 occ maintenance:repair --include-expensive || true
 
 # --- 6. Auto-updates ---------------------------------------------------------------------
-# Nobody operates this VM, and Nextcloud ships security fixes. The timer converges it to
-# whatever this repo says (images are digest-pinned there, so it never chases a moving tag).
+# Nextcloud ships regular security fixes. The timer converges the VM to whatever this repo
+# says (images are digest-pinned there, so it never chases a moving tag).
 # update.sh refuses the two upgrades that cannot be undone: a skipped Nextcloud major and any
 # PostgreSQL major.
 log "Enabling daily auto-update"

@@ -1,81 +1,74 @@
 # nextcloud-vm
 
-Turnkey single-tenant Nextcloud appliance for CloudHosting.lv. One customer, one VM, cloned
-here by the Ubuntu autoinstall; a systemd oneshot brings it up on first real boot. The
-customer opens `https://vps-<o3>-<o4>.cloudhosting.lv`, logs in, and everything works,
-including Office.
+Setup files for the Nextcloud VM from CloudHosting.lv: one customer, one virtual machine,
+with Nextcloud, Nextcloud Office, a database, a cache and HTTPS configured out of the box.
 
-## The stack
+The installer clones this repository into `/opt/nextcloud-vm`. On the first boot,
+`nextcloud-firstboot.service` runs `firstboot.sh`, which generates the internal passwords,
+starts the stack, waits for Nextcloud to install itself and turns on Nextcloud Office. Then
+open `https://vps-12-34.cloudhosting.lv` (your VM's hostname, see below) and log in as
+`admin` with the password from your welcome email.
 
-| service | image | why |
+The first boot downloads about 2 GB of images and waits for Nextcloud's installer, so it
+takes several minutes.
+
+## What runs
+
+Everything runs in Docker, as defined in `docker-compose.yml`:
+
+| service | image | role |
 |---|---|---|
-| `app` | `nextcloud:33-apache` | Nextcloud itself. The only thing the customer sees. |
-| `cron` | same image, `/cron.sh` | background jobs. Without it Nextcloud nags forever and previews/scans never run. |
-| `db` | `postgres:18` | Nextcloud's own recommended database. |
-| `redis` | `redis:8-alpine` | file locking + cache. Without it concurrent edits corrupt. |
-| `collabora` | `collabora/code:26.04.2.1.1` | Nextcloud Office. |
-| `caddy` | `caddy:2.11-alpine` | TLS. The only internet-facing service. |
+| `app` | `nextcloud:33-apache` | Nextcloud |
+| `cron` | same image, `/cron.sh` | Nextcloud background jobs, every 5 minutes |
+| `db` | `postgres:18` | database |
+| `redis` | `redis:8-alpine` | file locking and cache |
+| `collabora` | `collabora/code:26.04.2.1.1` | Nextcloud Office (Collabora Online), served under `/office` |
+| `caddy` | `caddy:2.11-alpine` | HTTPS with a Let's Encrypt certificate, renewed automatically |
 
-Only Caddy publishes ports (80 for ACME, 443 for everything). The database, Redis, Collabora
-and Nextcloud itself are unreachable from off-box.
+Every image is pinned by digest, so the VM runs exactly the versions in this repository.
+Nextcloud is on major version 33, the version that Nextcloud's own stable and production
+update channels offered when this stack was built.
 
-## Why 33 and not 34
+## Ports
 
-Nextcloud 34.0.1 exists. Nextcloud's own `stable` **and** `production` channels still resolve
-to 33.0.6 (checked 2026-07-16, five weeks after 34.0.0). This machine is handed to somebody
-who will never run `docker` on it, so we ship what the vendor itself calls production.
+Only Caddy is reachable from the internet:
 
-## Why every image is pinned by digest
+| port | use |
+|---|---|
+| 80 | Let's Encrypt HTTP-01 validation and the redirect to HTTPS |
+| 443 | Nextcloud and Nextcloud Office |
 
-There is no operator on this VM. A moved tag is not an inconvenience here, it is a dead
-machine nobody can repair. Two are outright dangerous to float:
+The database, Redis, Collabora and Nextcloud's own web server sit on an internal Docker
+network and publish no ports.
 
-* **postgres** — the official image does not run `pg_upgrade`. If the tag rolled 18 → 19 the
-  container would refuse to start against the existing datadir, and the customer's files
-  would be behind a database that will not open.
-* **nextcloud** — Nextcloud refuses to skip a major on upgrade. A tag that jumped 33 → 35
-  leaves an install with no supported path forward.
+## Hostname
 
-Re-bake by bumping the digest here. Never by floating the tag.
+If `NC_DOMAIN` in `.env` is empty, the first boot derives the hostname from the third and
+fourth octets of the VM's primary IPv4 address: an address ending in `.12.34` gives
+`vps-12-34.cloudhosting.lv`. That name points at the VM, and Caddy uses it for the
+certificate. Nextcloud Office runs on the same hostname, under `/office`.
 
-## One hostname, including the office
+## Passwords
 
-We get exactly one DNS record per VM and there is no wildcard on `cloudhosting.lv`, so the
-office cannot have its own subdomain without hand-adding a second record per machine.
-Collabora supports this properly: `net.service_root=/office` shifts every Collabora URL
-under `/office`, and coolwsd strips the prefix off inbound requests itself and injects it
-into the discovery document and the served assets. Caddy therefore uses `handle`, **not**
-`handle_path` — stripping the prefix twice makes the editor 404 with no useful error.
+`.env` in `/opt/nextcloud-vm` (mode 0600, not tracked by git) holds:
 
-Stated plainly: Collabora's and Nextcloud's docs both recommend a separate subdomain "for
-security reason", the point being origin isolation between the editor and the app it edits.
-This is one customer's own VM: same-origin means the editor shares an origin with that
-customer's own data and nobody else's. If a second DNS name per VM ever becomes cheap,
-splitting them is the stricter setup.
+* `NC_ADMIN_USER` and `NC_ADMIN_PASSWORD`: written by the installer. The password is the
+  one in your welcome email.
+* `DB_PASSWORD`, `REDIS_PASSWORD` and `COLLABORA_ADMIN_PASSWORD`: generated on the VM by
+  `firstboot.sh` on the first boot. They are not stored in this repository.
 
-### The `domain` env var is dead — do not add it back
+Nextcloud reads `NC_ADMIN_PASSWORD` only on the very first start, so changing it in `.env`
+later has no effect. Change the admin password in Nextcloud's personal settings, or with:
 
-Every blog post about Collabora in Docker sets `domain=nextcloud\.example\.com` (an
-escaped-dot regex). Current CODE **does not read it**. `coolwsd --use-env-vars` reads only
-`aliasgroup1..N`, `username`, `password`, `server_name`, `dictionaries`, `remoteconfigurl`
-and `content_security_policy`. Setting `domain` is silently ignored and leaves Collabora in
-trust-on-first-use. We use `aliasgroup1`.
-
-## Secrets
-
-The autoinstall writes exactly one line into `.env`: `NC_ADMIN_PASSWORD`, the same password
-the customer is emailed. `firstboot.sh` generates `DB_PASSWORD`, `REDIS_PASSWORD` and
-`COLLABORA_ADMIN_PASSWORD` on the customer's own machine. None of them exist in this repo,
-in a template, or on our side. `.env` is gitignored and `chmod 0600`.
-
-`NEXTCLOUD_ADMIN_PASSWORD` is read **only** on the first start against an empty volume.
-Changing it in `.env` later does nothing:
-
-```
+```bash
 docker compose exec -u www-data app php occ user:resetpassword admin
 ```
 
-## Operating it
+## Administration
+
+There is no separate control panel for this VM. Users, apps, sharing and Office settings
+are in Nextcloud itself: log in as `admin` and open Administration settings. On the VM's
+shell:
 
 ```bash
 cd /opt/nextcloud-vm
@@ -83,45 +76,42 @@ docker compose ps
 docker compose logs -f app
 journalctl -u nextcloud-firstboot.service   # what happened on the first boot
 
-# occ, the Nextcloud admin CLI
+# occ, the Nextcloud admin command line
 docker compose exec -u www-data app php occ status
 docker compose exec -u www-data app php occ app:list
 ```
 
-The first boot pulls ~2 GB and waits for Nextcloud's own installer, so it takes minutes, not
-seconds. That is why the unit sets `TimeoutStartSec=1800`; the systemd default of 90s would
-kill it half-installed.
-
 ## Updates
 
-`nextcloud-update.timer` runs `updater/update.sh` nightly (03:00 + up to 6h of jitter, so the
-whole fleet does not hit GitHub in the same second). It converges the VM to whatever
-`origin/main` says. Because every image here is digest-pinned, that is never a blind chase of
-a moving registry tag: the VM moves only when we bump a pin and push.
+`nextcloud-update.timer` runs `updater/update.sh` every night at 03:00, plus a random delay
+of up to 6 hours. The script fetches `main` from this repository. If it has changed, it
+resets the checkout to it, pulls the images and runs `docker compose up -d`, which recreates
+the containers that changed. Because the images are pinned by digest, a VM changes version
+only when a new digest is committed here.
 
-**Do not use Nextcloud's built-in web updater on this appliance.** The code lives in the
-image. The web updater would rewrite files inside a container that gets replaced on the next
-`up -d`, leaving a database migrated for a version the image no longer is.
+Before updating, `update.sh` checks the incoming `docker-compose.yml` and refuses the update,
+keeping the current version running, in two cases:
 
-`update.sh` refuses two upgrades outright and keeps running the old version instead, because
-both are unrecoverable on a machine with no operator:
-
-| upgrade | why it is refused |
+| change | why it is refused |
 |---|---|
-| Nextcloud skipping a major (33 → 35) | Nextcloud upgrades one major at a time. `occ upgrade` refuses the jump and the instance is stuck with a database it cannot migrate. Ship 34 first. |
-| any PostgreSQL major (18 → 19) | the official image does not run `pg_upgrade`. The container refuses to start against the old datadir, and the customer's files end up behind a database that will not open. Needs a deliberate dump/restore, never an auto-update. |
+| Nextcloud skips a major version (33 to 35) | Nextcloud upgrades one major version at a time; `occ upgrade` refuses a jump. |
+| PostgreSQL changes major version (18 to 19) | The official image does not run `pg_upgrade`, so a new major needs a dump and restore. |
 
-A single-major Nextcloud step (33 → 34) is allowed: the image runs `occ upgrade` itself on
-start when it finds an older installed version.
+A single Nextcloud major step (33 to 34) is allowed: the image runs `occ upgrade` itself
+when it starts on an older installed version.
+
+Nextcloud is upgraded by changing the image pin in this repository; the official image
+disables Nextcloud's built-in web updater.
 
 ```bash
-systemctl start nextcloud-update      # run it now
+systemctl start nextcloud-update      # run the update now
 journalctl -u nextcloud-update        # what the last run did, including a refusal
 systemctl list-timers nextcloud-update
 ```
 
-## Sizing
+## License
 
-Collabora alone wants 2 GB of RAM and recommends 4. With Nextcloud, PostgreSQL, Redis and the
-OS beside it, the Starter plan was raised from 2 GB to 4 GB when this appliance shipped. Do
-not sell the full package on less.
+The stack is built from open-source projects, each under its own license: Nextcloud Server
+(AGPL-3.0), Collabora Online CODE (MPL-2.0), PostgreSQL, Redis and Caddy. The scripts and
+configuration in this repository are published by CloudHosting.lv so you can see how your
+VM is set up; no separate license file is included.

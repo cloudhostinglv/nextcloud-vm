@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# update.sh — host-side auto-updater for the Nextcloud appliance.
+# update.sh: host-side auto-updater for the Nextcloud appliance.
 #
-# Same idea as openclaw-vm's updater: the VM converges to whatever THIS REPO says, never to
-# whatever the registry drifted to. Images here are pinned by digest, so an update happens
-# only when we bump a pin and push. Triggered by nextcloud-update.timer (there is no panel on
-# this product, so nothing else would ever press the button).
+# The VM converges to whatever THIS REPO says, never to whatever the registry drifted to.
+# Images here are pinned by digest, so an update happens only when a new pin is pushed.
+# Triggered nightly by nextcloud-update.timer; can also be run by hand with
+# `systemctl start nextcloud-update`.
 #
-# WHY THE TWO GUARDS BELOW EXIST. An auto-updater on a machine with no operator is a loaded
-# gun: one bad commit reaches every customer at once. Two upgrades are unrecoverable, so this
-# script refuses them and keeps running the old version instead:
+# WHY THE TWO GUARDS BELOW EXIST. An unattended updater applies the same commit to every VM,
+# so it must never start an upgrade that cannot finish on its own. Two upgrades are
+# unrecoverable, so this script refuses them and keeps running the old version instead:
 #
 #   1. Nextcloud majors cannot be skipped. 33 -> 34 -> 35, one at a time; `occ upgrade`
 #      refuses a jump and the instance is then stuck with a database it cannot migrate.
@@ -67,7 +67,7 @@ fi
 [ "${NEW_NC}" -eq "${CUR_NC}" ] || log "Nextcloud major ${CUR_NC} -> ${NEW_NC} (single step, allowed)"
 
 log "Updating $(git -C "${REPO_DIR}" rev-parse --short HEAD) -> $(git -C "${REPO_DIR}" rev-parse --short "origin/${BRANCH}")"
-# .env and any runtime state are gitignored, so this cannot clobber the customer's secrets.
+# reset --hard only touches tracked files. .env is not tracked, so the secrets stay in place.
 git -C "${REPO_DIR}" reset --hard "origin/${BRANCH}" || die "git reset failed"
 
 log "Pulling images"
