@@ -21,9 +21,10 @@
 #     leaves an install with no supported upgrade path.
 # Update by bumping the digest here, never by floating the tag.
 #
-# WHY 33: when this stack was built (July 2026), Nextcloud's own `stable` AND `production`
-# update channels still offered 33 although 34 was out. We ship what the vendor itself calls
-# production.
+# WHY 34: we ship what the vendor itself calls production. The stack was built on 33 in July
+# 2026, when Nextcloud's `stable` AND `production` channels still offered 33 although 34 was
+# out. In December 2026 both channels offer 34 (34.0.6) while 35 is the newest, so the pin moved
+# one major, 33 -> 34, which update.sh allows and the image upgrades with `occ upgrade` on start.
 
 x-restart: &restart unless-stopped
 
@@ -35,7 +36,7 @@ x-logging: &logging
 
 services:
   db:
-    image: postgres:18@sha256:c2d42a104eb6b37b286a2d9c5cf83f349de4d6516d513d00a2bd9610e2c2e5e4
+    image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     container_name: nextcloud-db
     restart: *restart
     networks: [nc]
@@ -63,7 +64,7 @@ services:
     logging: *logging
 
   redis:
-    image: redis:8-alpine@sha256:9d317178eceac8454a2284a9e6df2466b93c745529947f0cd42a0fa9609d7005
+    image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
     container_name: nextcloud-redis
     restart: *restart
     networks: [nc]
@@ -82,7 +83,7 @@ services:
     logging: *logging
 
   app:
-    image: nextcloud:33-apache@sha256:73280a6f559e9a6c96e012324086ff63af7ccfbed260f71f17738e5494375052
+    image: nextcloud:34-apache@sha256:143c5910670b7364debbbbe99a82924d96dfe0a5fcc00c2c8639b366ffc4916c
     container_name: nextcloud-app
     restart: *restart
     networks: [nc]
@@ -122,7 +123,7 @@ services:
     logging: *logging
 
   cron:
-    image: nextcloud:33-apache@sha256:73280a6f559e9a6c96e012324086ff63af7ccfbed260f71f17738e5494375052
+    image: nextcloud:34-apache@sha256:143c5910670b7364debbbbe99a82924d96dfe0a5fcc00c2c8639b366ffc4916c
     container_name: nextcloud-cron
     restart: *restart
     networks: [nc]
@@ -137,7 +138,7 @@ services:
     logging: *logging
 
   collabora:
-    image: collabora/code:26.04.2.1.1@sha256:fece3a479b4ca57e7186d0c715155526170e337deef55bbbbbc79ee93b0e72e1
+    image: collabora/code:26.04.6.2.1@sha256:a2f5d4e88addd46033d8440f7a13b82f7e6fe444bf8c6b5a3eadc789f0b5342b
     container_name: nextcloud-collabora
     restart: *restart
     networks: [nc]
@@ -158,12 +159,18 @@ services:
       #   can share ONE hostname. This is a documented coolwsd option, not a hack: coolwsd
       #   strips the prefix from inbound requests and injects it into discovery + assets.
       extra_params: --o:ssl.enable=false --o:ssl.termination=true --o:net.service_root=/office --o:logging.level=warning
+    # NO no-new-privileges here, unlike every other service. coolwsd starts each document in a
+    # chroot jail through /usr/bin/coolforkit-caps, which gets cap_sys_chroot, cap_fowner,
+    # cap_chown and cap_mknod from FILE capabilities. no-new-privileges forbids gaining file
+    # capabilities, so with it the log says "Capabilities are not set for the coolforkit
+    # program", coolwsd waits for a child forever and the office never answers (seen on a test
+    # run 01.12.2026 with 26.04.2.1.1 and 26.04.6.2.1). The caps stay inside Docker's default bounding
+    # set; MKNOD is added explicitly, as Collabora's own docker instructions do.
     cap_add: [MKNOD]
-    security_opt: [no-new-privileges:true]
     logging: *logging
 
   caddy:
-    image: caddy:2.11-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
+    image: caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: nextcloud-caddy
     restart: *restart
     depends_on: [app, collabora]

@@ -18,16 +18,17 @@ Everything runs in Docker, as defined in `docker-compose.yml`:
 
 | service | image | role |
 |---|---|---|
-| `app` | `nextcloud:33-apache` | Nextcloud |
+| `app` | `nextcloud:34-apache` (34.0.6) | Nextcloud |
 | `cron` | same image, `/cron.sh` | Nextcloud background jobs, every 5 minutes |
-| `db` | `postgres:18` | database |
+| `db` | `postgres:18` (18.7) | database |
 | `redis` | `redis:8-alpine` | file locking and cache |
-| `collabora` | `collabora/code:26.04.2.1.1` | Nextcloud Office (Collabora Online), served under `/office` |
+| `collabora` | `collabora/code:26.04.6.2.1` | Nextcloud Office (Collabora Online), served under `/office` |
 | `caddy` | `caddy:2.11-alpine` | HTTPS with a Let's Encrypt certificate, renewed automatically |
 
 Every image is pinned by digest, so the VM runs exactly the versions in this repository.
-Nextcloud is on major version 33, the version that Nextcloud's own stable and production
-update channels offered when this stack was built.
+Nextcloud is on major version 34, the version that Nextcloud's own stable and production
+update channels offer (December 2026). The stack started on 33; a VM installed then moves to
+34 with the nightly update, one major step, as described under Updates.
 
 ## Ports
 
